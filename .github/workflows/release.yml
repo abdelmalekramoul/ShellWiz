@@ -1,0 +1,116 @@
+name: ShellWiz Release
+
+# Publish a release:
+#   1. Bump `version` in Cargo.toml (and Cargo.lock) and merge it.
+#   2. Push a matching tag:  git tag v0.1.14 && git push origin v0.1.14
+# Or run this workflow manually from the Actions tab; it tags the selected
+# commit as v<Cargo.toml version>.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: Mark the release as a pre-release
+        type: boolean
+        default: false
+      draft:
+        description: Create the release as a draft
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish (Windows x64)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EVENT_NAME: ${{ github.event_name }}
+      REF_NAME: ${{ github.ref_name }}
+      INPUT_PRERELEASE: ${{ inputs.prerelease }}
+      INPUT_DRAFT: ${{ inputs.draft }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve version and tag
+        shell: pwsh
+        run: |
+          $manifest = Get-Content -LiteralPath Cargo.toml -Raw
+          if ($manifest -notmatch '(?m)^version\s*=\s*"([^"]+)"') { throw 'No package version in Cargo.toml.' }
+          $version = $Matches[1]
+          $expected = "v$version"
+          if ($env:EVENT_NAME -eq 'push') {
+            if ($env:REF_NAME -ne $expected) {
+              throw "Tag $($env:REF_NAME) does not match Cargo.toml version $version (expected $expected)."
+            }
+            $prerelease = $version.Contains('-')
+            $draft = $false
+          } else {
+            $prerelease = ($env:INPUT_PRERELEASE -eq 'true') -or $version.Contains('-')
+            $draft = $env:INPUT_DRAFT -eq 'true'
+          }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "TAG=$expected" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "PRERELEASE=$($prerelease.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "DRAFT=$($draft.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Releasing $expected (prerelease=$prerelease, draft=$draft)"
+
+      - name: Set up stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy --target x86_64-pc-windows-msvc
+          rustup default stable
+
+      - name: Verify and package
+        shell: pwsh
+        run: ./scripts/package.ps1
+
+      - name: Check package output
+        shell: pwsh
+        run: |
+          foreach ($f in @('dist/ShellWiz-windows-x64.zip', 'dist/ShellWiz-windows-x64.zip.sha256')) {
+            if (-not (Test-Path -LiteralPath $f)) { throw "Missing $f." }
+          }
+          Get-Content -LiteralPath dist/ShellWiz-windows-x64.zip.sha256
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShellWiz-windows-x64
+          path: |
+            dist/ShellWiz-windows-x64.zip
+            dist/ShellWiz-windows-x64.zip.sha256
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        shell: pwsh
+        run: |
+          $assets = @('dist/ShellWiz-windows-x64.zip', 'dist/ShellWiz-windows-x64.zip.sha256')
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $($env:TAG) exists; replacing its assets."
+            gh release upload $env:TAG @assets --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed.' }
+          } else {
+            $args = @('release', 'create', $env:TAG) + $assets + @(
+              '--title', "ShellWiz $($env:VERSION)",
+              '--generate-notes',
+              '--target', $env:GITHUB_SHA
+            )
+            if ($env:PRERELEASE -eq 'true') { $args += '--prerelease' }
+            if ($env:DRAFT -eq 'true') { $args += '--draft' }
+            gh @args
+            if ($LASTEXITCODE -ne 0) { throw 'gh release create failed.' }
+          }
