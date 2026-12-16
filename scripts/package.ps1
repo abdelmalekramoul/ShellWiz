@@ -1,12 +1,14 @@
 #Requires -Version 5.1
 
+param([switch] $SkipProbes)
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $distDirectory = Join-Path $projectRoot 'dist'
 
-& (Join-Path $PSScriptRoot 'verify.ps1')
+& (Join-Path $PSScriptRoot 'verify.ps1') -SkipProbes:$SkipProbes
 
 $archiveName = 'ShellWiz-windows-x64.zip'
 $archivePath = Join-Path $distDirectory $archiveName

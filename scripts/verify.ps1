@@ -1,5 +1,7 @@
 #Requires -Version 5.1
 
+param([switch] $SkipProbes)
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -86,7 +88,10 @@ try {
         Write-Host "$(Split-Path -Leaf $test[0]) $($test[1]) passed."
     }
 
-    foreach ($mode in @('--verify-keywiz', '--verify-attach', '--verify-desktop', '--verify-session')) {
+    # Interactive desktop probes need a real Windows session; hosted CI runners have none.
+    $shellProbes = if ($SkipProbes) { @() } else { @('--verify-keywiz', '--verify-attach', '--verify-desktop', '--verify-session') }
+    if ($SkipProbes) { Write-Host 'Skipping interactive ShellWiz probes (-SkipProbes).' }
+    foreach ($mode in $shellProbes) {
         # Both modes resolve their fixture data from src under the project root.
         $process = Start-Process -FilePath $stagedShell -ArgumentList $mode -WorkingDirectory $projectRoot `
             -WindowStyle Hidden -Wait -PassThru

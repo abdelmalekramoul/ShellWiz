@@ -73,9 +73,10 @@ jobs:
           rustup toolchain install stable --profile minimal --component rustfmt --component clippy --target x86_64-pc-windows-msvc
           rustup default stable
 
+      # Interactive desktop probes can't run on hosted runners; run scripts/verify.ps1 locally before tagging.
       - name: Verify and package
         shell: pwsh
-        run: ./scripts/package.ps1
+        run: ./scripts/package.ps1 -SkipProbes
 
       - name: Check package output
         shell: pwsh
